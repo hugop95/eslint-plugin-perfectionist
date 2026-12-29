@@ -44,10 +44,11 @@ interface ExtraOptions {
  * before the nodes that depend on them. This is important for maintaining
  * logical order in code where some elements reference others.
  *
- * A dependency on a node involved in a circular dependency is only followed
- * when that node comes first in the source code: working code already satisfies
- * it, while ordering by a dependency pointing forward in a cycle could break
- * the code.
+ * A dependency on a node involved in a circular dependency counts as a
+ * dependency on every node of its cycle, as any of them can be reached through
+ * it. Such dependencies are only followed when the node comes first in the
+ * source code: working code already satisfies them, while ordering by a
+ * dependency pointing forward in a cycle could break the code.
  *
  * @example
  *
@@ -121,7 +122,7 @@ export function sortNodesByDependencies<
     'isEslintDisabled' | 'dependencyNames' | 'dependencies' | 'node'
   >,
 >(nodes: T[], extraOptions: ExtraOptions): T[] {
-  let nodesInCircularDependencies = computeNodesInCircularDependencies(nodes)
+  let cycleByNode = computeNodesInCircularDependencies(nodes)
 
   let result: T[] = []
   let visitedNodes = new Set<T>()
@@ -139,10 +140,15 @@ export function sortNodesByDependencies<
       return
     }
 
+    let dependencies = new Set(
+      nodes
+        .filter(node => isNodeDependentOnOtherNode(node, sortingNode))
+        .flatMap(node => [...(cycleByNode.get(node) ?? [node])]),
+    )
     let dependentNodes = nodes.filter(
       node =>
-        isNodeDependentOnOtherNode(node, sortingNode) &&
-        (!nodesInCircularDependencies.has(node) ||
+        dependencies.has(node) &&
+        (!cycleByNode.has(node) ||
           node.node.range[0] < sortingNode.node.range[0]),
     )
 

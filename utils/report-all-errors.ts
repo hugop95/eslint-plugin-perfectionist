@@ -252,7 +252,10 @@ export function reportAllErrors<
   let nodesInCircularDependencies =
     availableMessageIds.unexpectedDependencyOrder ?
       computeNodesInCircularDependencies(nodesWithDependencies)
-    : new Set<SortingNodeWithDependencies & T>()
+    : new Map<
+        SortingNodeWithDependencies & T,
+        Set<SortingNodeWithDependencies & T>
+      >()
 
   let getFix = createFixProvider({
     sortedNodes: sortedNodesExcludingEslintDisabled,
@@ -389,8 +392,8 @@ export function reportAllErrors<
  *
  * @template T - Type of sorting node with dependencies.
  * @param params - Parameters for finding dependent nodes.
- * @param params.nodesInCircularDependencies - Set of nodes in circular
- *   dependencies.
+ * @param params.nodesInCircularDependencies - Cycle of each node in a circular
+ *   dependency.
  * @param params.nodes - All nodes in current order.
  * @param params.node - The node to check for dependents.
  * @returns First dependent node appearing before its dependency, or undefined.
@@ -402,7 +405,7 @@ function getFirstUnorderedNodeDependentOn<
   nodes,
   node,
 }: {
-  nodesInCircularDependencies: Set<T>
+  nodesInCircularDependencies: Map<T, Set<T>>
   nodes: T[]
   node: T
 }): undefined | T {
