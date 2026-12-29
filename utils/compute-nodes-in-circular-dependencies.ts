@@ -1,20 +1,17 @@
 import type { SortingNodeWithDependencies } from './sort-nodes-by-dependencies'
 
+import { isNodeDependentOnOtherNode } from './is-node-dependent-on-other-node'
+
 /**
  * Detects nodes that are part of circular dependency chains.
  *
- * Uses a depth-first search (DFS) algorithm with three-color marking to
- * identify cycles in the dependency graph. When a cycle is detected, all nodes
- * in that cycle are added to the result set.
+ * A node is part of a circular dependency when it depends on another node that
+ * depends back on it, directly or through other nodes. Every node with a
+ * matching name counts, so no member of a cycle is missed.
  *
- * The algorithm tracks three states for each node:
- *
- * - Not visited: Node hasn't been processed yet
- * - Visiting: Currently in the DFS path (gray in three-color marking)
- * - Visited: Completely processed (black in three-color marking).
- *
- * A cycle is detected when we encounter a node that is already in the
- * "visiting" state, meaning we've found a back edge in the graph.
+ * Nodes that can all reach each other are found in a single depth-first search
+ * (the strongly connected components of the dependency graph). Every such group
+ * with more than one node is a circular dependency.
  *
  * @example
  *
@@ -38,70 +35,77 @@ export function computeNodesInCircularDependencies<
     'dependencyNames' | 'dependencies'
   >,
 >(elements: T[]): Set<T> {
-  let elementsByDependencyName = new Map<string, T[]>()
-  let uniqueElements = new Set(elements)
-  for (let element of uniqueElements) {
-    let dependencyNames = new Set(element.dependencyNames)
-    for (let dependencyName of dependencyNames) {
-      let matchingElements = elementsByDependencyName.get(dependencyName)
-      if (matchingElements) {
-        matchingElements.push(element)
-      } else {
-        elementsByDependencyName.set(dependencyName, [element])
-      }
-    }
-  }
-
+  let uniqueElements = [...new Set(elements)]
   let elementsInCycles = new Set<T>()
-  let visitingElements = new Set<T>()
-  let visitedElements = new Set<T>()
+  let finishedElements = new Set<T>()
+  let visitIndexByElement = new Map<T, number>()
+  let lowLinkByElement = new Map<T, number>()
+  let stack: T[] = []
+  let nextVisitIndex = 0
 
   /**
-   * Performs depth-first search to detect cycles starting from the given
-   * element.
+   * Visits an element and its dependencies depth-first.
    *
-   * Recursively traverses the dependency graph, maintaining a path of the
-   * current traversal. If a node in the current path is encountered again, a
-   * cycle is detected and all nodes in the cycle are marked.
+   * A visited element that is not finished is still on the stack. Once every
+   * dependency is visited, an element whose low link equals its own visit index
+   * is the first visited element of its group: it and every element above it on
+   * the stack form the group.
    *
-   * @param element - Current node being visited.
-   * @param path - Array of nodes in the current DFS path.
+   * @param element - The element to visit.
    */
-  function depthFirstSearch(element: T, path: T[]): void {
-    if (visitedElements.has(element)) {
+  function visitElement(element: T): void {
+    let visitIndex = nextVisitIndex++
+    visitIndexByElement.set(element, visitIndex)
+    lowLinkByElement.set(element, visitIndex)
+    stack.push(element)
+
+    for (let dependency of uniqueElements) {
+      if (!isNodeDependentOnOtherNode(dependency, element)) {
+        continue
+      }
+
+      if (!visitIndexByElement.has(dependency)) {
+        visitElement(dependency)
+        lowLinkByElement.set(
+          element,
+          Math.min(
+            lowLinkByElement.get(element)!,
+            lowLinkByElement.get(dependency)!,
+          ),
+        )
+      } else if (!finishedElements.has(dependency)) {
+        lowLinkByElement.set(
+          element,
+          Math.min(
+            lowLinkByElement.get(element)!,
+            visitIndexByElement.get(dependency)!,
+          ),
+        )
+      }
+    }
+
+    if (lowLinkByElement.get(element) !== visitIndex) {
       return
     }
 
-    if (visitingElements.has(element)) {
-      let cycleStartIndex = path.indexOf(element)
-      /* v8 ignore else -- @preserve Visiting path already contains the element when this branch executes. */
-      if (cycleStartIndex !== -1) {
-        for (let cycleElements of path.slice(cycleStartIndex)) {
-          elementsInCycles.add(cycleElements)
-        }
-      }
-      return
-    }
+    let group: T[] = []
+    let groupElement: T
+    do {
+      groupElement = stack.pop()!
+      finishedElements.add(groupElement)
+      group.push(groupElement)
+    } while (groupElement !== element)
 
-    visitingElements.add(element)
-    path.push(element)
-
-    for (let dependency of element.dependencies) {
-      let matchingElements = elementsByDependencyName.get(dependency) ?? []
-      for (let matchingElement of matchingElements) {
-        if (matchingElement !== element) {
-          depthFirstSearch(matchingElement, [...path])
-        }
+    if (group.length > 1) {
+      for (let cycleElement of group) {
+        elementsInCycles.add(cycleElement)
       }
     }
-
-    visitingElements.delete(element)
-    visitedElements.add(element)
   }
 
-  for (let element of elements) {
-    if (!visitedElements.has(element)) {
-      depthFirstSearch(element, [])
+  for (let element of uniqueElements) {
+    if (!visitIndexByElement.has(element)) {
+      visitElement(element)
     }
   }
 
