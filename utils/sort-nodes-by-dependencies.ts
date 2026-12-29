@@ -44,8 +44,10 @@ interface ExtraOptions {
  * before the nodes that depend on them. This is important for maintaining
  * logical order in code where some elements reference others.
  *
- * Nodes involved in circular dependencies are excluded from dependency-based
- * ordering and retain their original relative positions.
+ * A dependency on a node involved in a circular dependency is only followed
+ * when that node comes first in the source code: working code already satisfies
+ * it, while ordering by a dependency pointing forward in a cycle could break
+ * the code.
  *
  * @example
  *
@@ -116,7 +118,7 @@ interface ExtraOptions {
 export function sortNodesByDependencies<
   T extends Pick<
     SortingNodeWithDependencies,
-    'isEslintDisabled' | 'dependencyNames' | 'dependencies'
+    'isEslintDisabled' | 'dependencyNames' | 'dependencies' | 'node'
   >,
 >(nodes: T[], extraOptions: ExtraOptions): T[] {
   let nodesInCircularDependencies = computeNodesInCircularDependencies(nodes)
@@ -137,9 +139,12 @@ export function sortNodesByDependencies<
       return
     }
 
-    let dependentNodes = nodes
-      .filter(node => !nodesInCircularDependencies.has(node))
-      .filter(node => isNodeDependentOnOtherNode(node, sortingNode))
+    let dependentNodes = nodes.filter(
+      node =>
+        isNodeDependentOnOtherNode(node, sortingNode) &&
+        (!nodesInCircularDependencies.has(node) ||
+          node.node.range[0] < sortingNode.node.range[0]),
+    )
 
     for (let dependentNode of dependentNodes) {
       if (
